@@ -1,0 +1,151 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Scalable serverless backend for the Fog and Edge Computing CA project.
+  Ingest -> SQS (buffer/decouple) -> Processor (auto-scales with queue
+  depth) -> DynamoDB -> Query API -> static dashboard on S3.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 10
+    MemorySize: 128
+    Tracing: Active
+
+Resources:
+
+  # ---------- Ingest path ----------
+  SensorQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: fec-sensor-queue
+      VisibilityTimeout: 30
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt SensorDLQ.Arn
+        maxReceiveCount: 5
+
+  SensorDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: fec-sensor-dlq
+
+  IngestFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: ingest_handler.handler
+      CodeUri: src/
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt SensorQueue.QueueName
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref SensorQueue
+      Events:
+        IngestApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FecHttpApi
+            Path: /ingest
+            Method: POST
+
+  # ---------- Processing (auto-scales with SQS backlog) ----------
+  SensorTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: fec-sensor-readings
+      BillingMode: PAY_PER_REQUEST   # on-demand autoscaling, no capacity to plan
+      AttributeDefinitions:
+        - AttributeName: sensor_type
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+      KeySchema:
+        - AttributeName: sensor_type
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+
+  ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: processor_handler.handler
+      CodeUri: src/
+      ReservedConcurrentExecutions: 20   # cap fan-out, still scales elastically with load
+      Policies:
+        - DynamoDBWritePolicy:
+            TableName: !Ref SensorTable
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref SensorTable
+      Events:
+        SqsTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt SensorQueue.Arn
+            BatchSize: 10
+            MaximumBatchingWindowInSeconds: 5
+
+  # ---------- Query / dashboard API ----------
+  QueryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: query_handler.handler
+      CodeUri: src/
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref SensorTable
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref SensorTable
+      Events:
+        QueryApi:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FecHttpApi
+            Path: /data
+            Method: GET
+
+  FecHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ["*"]
+        AllowMethods: ["GET", "POST"]
+        AllowHeaders: ["content-type"]
+
+  # ---------- Static dashboard hosting ----------
+  DashboardBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "fec-dashboard-${AWS::AccountId}"
+      WebsiteConfiguration:
+        IndexDocument: index.html
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+
+  DashboardBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref DashboardBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: "*"
+            Action: "s3:GetObject"
+            Resource: !Sub "${DashboardBucket.Arn}/*"
+
+Outputs:
+  IngestUrl:
+    Description: "POST endpoint for the fog node"
+    Value: !Sub "https://${FecHttpApi}.execute-api.${AWS::Region}.amazonaws.com/ingest"
+  QueryUrl:
+    Description: "GET endpoint for the dashboard"
+    Value: !Sub "https://${FecHttpApi}.execute-api.${AWS::Region}.amazonaws.com/data"
+  DashboardUrl:
+    Description: "S3 static website URL for the dashboard"
+    Value: !GetAtt DashboardBucket.WebsiteURL
+  SensorTableName:
+    Value: !Ref SensorTable

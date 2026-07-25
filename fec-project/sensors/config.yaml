@@ -1,0 +1,43 @@
+# Environmental sensor fleet configuration
+# Each entry defines a simulated sensor: its id, physical quantity,
+# unit, plausible value range, and how often it publishes a reading.
+mqtt:
+  broker_host: "mosquitto"     # service name in docker-compose; use "localhost" if running standalone
+  broker_port: 1883
+  topic_prefix: "fec/sensors"
+
+sensors:
+  - id: "temp-01"
+    type: "temperature"
+    unit: "C"
+    min: 15.0
+    max: 32.0
+    frequency_seconds: 2
+
+  - id: "hum-01"
+    type: "humidity"
+    unit: "%"
+    min: 25.0
+    max: 85.0
+    frequency_seconds: 2
+
+  - id: "co2-01"
+    type: "co2"
+    unit: "ppm"
+    min: 380.0
+    max: 1500.0
+    frequency_seconds: 3
+
+  - id: "pm25-01"
+    type: "air_quality"
+    unit: "ug/m3"
+    min: 2.0
+    max: 120.0
+    frequency_seconds: 3
+
+  - id: "noise-01"
+    type: "noise"
+    unit: "dB"
+    min: 30.0
+    max: 95.0
+    frequency_seconds: 1.5
