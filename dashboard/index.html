@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Environmental Fog/Edge Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+  body { font-family: -apple-system, Arial, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+  h1 { font-weight: 600; }
+  #config { margin-bottom: 20px; }
+  input { padding: 6px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #e2e8f0; width: 420px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .card { background: #1e293b; border-radius: 12px; padding: 16px; }
+  .card h2 { margin: 0 0 8px 0; font-size: 16px; color: #94a3b8; }
+  .anomaly-badge { color: #f87171; font-size: 12px; }
+</style>
+</head>
+<body>
+  <h1>Environmental Sensor Dashboard </h1>
+  <div id="config">
+    API endpoint: <input id="apiUrl" value="https://tl4x4o9qwa.execute-api.us-east-1.amazonaws.com/data">
+    <button onclick="start()">Connect</button>
+    <span id="status"></span>
+  </div>
+  <div class="grid" id="charts"></div>
+
+<script>
+const SENSOR_TYPES = [
+  {key: "temperature", label: "Temperature (C)", color: "#f97316"},
+  {key: "humidity",    label: "Humidity (%)",    color: "#38bdf8"},
+  {key: "co2",         label: "CO2 (ppm)",       color: "#a78bfa"},
+  {key: "air_quality", label: "Air Quality PM2.5 (ug/m3)", color: "#facc15"},
+  {key: "noise",       label: "Noise (dB)",      color: "#4ade80"},
+];
+
+let charts = {};
+let apiUrl = "";
+
+function buildCharts() {
+  const container = document.getElementById("charts");
+  container.innerHTML = "";
+  SENSOR_TYPES.forEach(s => {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<h2>${s.label} <span id="anom-${s.key}" class="anomaly-badge"></span></h2><canvas id="chart-${s.key}" height="140"></canvas>`;
+    container.appendChild(card);
+    const ctx = document.getElementById(`chart-${s.key}`).getContext("2d");
+    charts[s.key] = new Chart(ctx, {
+      type: "line",
+      data: { labels: [], datasets: [{ label: s.label, data: [], borderColor: s.color, tension: 0.3, pointRadius: 0 }] },
+      options: { animation: false, scales: { x: { display: false } } }
+    });
+  });
+}
+
+async function poll() {
+  if (!apiUrl) return;
+  try {
+    const res = await fetch(`${apiUrl}?limit=40`);
+    const data = await res.json();
+    SENSOR_TYPES.forEach(s => {
+      const points = data[s.key] || [];
+      const chart = charts[s.key];
+      chart.data.labels = points.map(p => p.timestamp.slice(11, 19));
+      chart.data.datasets[0].data = points.map(p => p.value);
+      chart.update();
+      const anomalies = points.filter(p => p.anomaly).length;
+      document.getElementById(`anom-${s.key}`).innerText = anomalies ? `${anomalies} anomaly(ies)` : "";
+    });
+    document.getElementById("status").innerText = `updated ${new Date().toLocaleTimeString()}`;
+  } catch (e) {
+    document.getElementById("status").innerText = "error fetching data: " + e;
+  }
+}
+
+function start() {
+  apiUrl = document.getElementById("apiUrl").value.trim();
+  buildCharts();
+  poll();
+  setInterval(poll, 5000);
+}
+
+buildCharts();
+</script>
+</body>
+</html>

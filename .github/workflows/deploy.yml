@@ -1,0 +1,49 @@
+name: Deploy FEC Backend
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "backend/**"
+      - ".github/workflows/deploy.yml"
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install AWS SAM CLI
+        run: pip install aws-sam-cli
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: eu-west-1
+
+      - name: SAM build
+        working-directory: backend
+        run: sam build
+
+      - name: SAM deploy
+        working-directory: backend
+        run: |
+          sam deploy \
+            --stack-name fec-backend \
+            --capabilities CAPABILITY_IAM \
+            --no-confirm-changeset \
+            --no-fail-on-empty-changeset \
+            --resolve-s3
+
+      - name: Deploy dashboard to S3
+        run: |
+          BUCKET=$(aws cloudformation describe-stacks --stack-name fec-backend \
+            --query "Stacks[0].Outputs[?OutputKey=='SensorTableName'].OutputValue" --output text)
+          aws s3 sync dashboard/ s3://fec-dashboard-${{ secrets.AWS_ACCOUNT_ID }}/ || true
